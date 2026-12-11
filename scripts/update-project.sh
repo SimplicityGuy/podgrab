@@ -39,7 +39,7 @@ UPDATE_DOCKER=true
 UPDATE_LEVEL="minor"
 DRY_RUN=false
 CREATE_BACKUP=true
-SUGGESTED_GO_VERSION="1.21.6" # Latest stable Go version
+SUGGESTED_GO_VERSION="" # Resolved at runtime: latest stable release from go.dev
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -128,6 +128,40 @@ create_backup() {
     cp "$file" "$backup_file"
     echo -e "${GREEN}  ✓ Backup created: $backup_file${NC}"
   fi
+}
+
+#########################################################################
+# Version helpers
+#########################################################################
+# version_gt A B: succeeds when dotted version A is strictly newer than B
+version_gt() {
+  [ "$1" != "$2" ] &&
+    [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n1)" = "$1" ]
+}
+
+# Latest stable Go release (e.g. 1.27.5) from go.dev; empty on failure
+resolve_latest_go_version() {
+  curl -fsSL --max-time 20 'https://go.dev/dl/?mode=json' 2>/dev/null |
+    python3 -c 'import json, sys
+print(next(r["version"] for r in json.load(sys.stdin) if r.get("stable"))[2:])' 2>/dev/null || true
+}
+
+# Alpine release to pair with golang:<go>-alpine<X.Y>: the current one when
+# that image exists, otherwise the newest one Docker Hub publishes for <go>
+# (never older than the current one). Empty when no image matches.
+resolve_golang_alpine_version() {
+  local go_version=$1 current_alpine=$2
+  curl -fsSL --max-time 20 \
+    "https://hub.docker.com/v2/repositories/library/golang/tags?page_size=100&name=${go_version}-alpine3." 2>/dev/null |
+    python3 -c 'import json, sys
+go, cur = sys.argv[1], sys.argv[2]
+key = lambda v: tuple(int(x) for x in v.split("."))
+tags = {r["name"] for r in json.load(sys.stdin).get("results", [])}
+alpines = sorted((t.split("-alpine", 1)[1] for t in tags if t.startswith(go + "-alpine3.")), key=key)
+if cur in alpines:
+    print(cur)
+elif alpines and key(alpines[-1]) > key(cur):
+    print(alpines[-1])' "$go_version" "$current_alpine" 2>/dev/null || true
 }
 
 #########################################################################
@@ -306,19 +340,41 @@ update_docker_files() {
     create_backup "Dockerfile"
 
     current_go_version=$(grep "ARG GO_VERSION=" Dockerfile | cut -d'=' -f2)
+    current_alpine_version=$(grep "ARG ALPINE_VERSION=" Dockerfile | cut -d'=' -f2)
 
-    if [ -n "$current_go_version" ]; then
+    if [ -z "$SUGGESTED_GO_VERSION" ]; then
+      echo -e "  ${YELLOW}Could not resolve the latest Go release from go.dev; leaving GO_VERSION unchanged${NC}"
+    elif [ -n "$current_go_version" ]; then
       echo -e "  Current Go version: ${YELLOW}$current_go_version${NC}"
-      echo -e "  Suggested Go version: ${GREEN}$SUGGESTED_GO_VERSION${NC}"
+      echo -e "  Latest Go version: ${GREEN}$SUGGESTED_GO_VERSION${NC}"
 
-      if [ "$DRY_RUN" = true ]; then
-        echo -e "  ${YELLOW}[DRY RUN] Would update:${NC}"
-        echo -e "    ARG GO_VERSION=$current_go_version → ARG GO_VERSION=$SUGGESTED_GO_VERSION"
+      if ! version_gt "$SUGGESTED_GO_VERSION" "$current_go_version"; then
+        echo -e "  ${GREEN}✓${NC} Go version is already current"
       else
-        sed -i.tmp "s/ARG GO_VERSION=.*/ARG GO_VERSION=$SUGGESTED_GO_VERSION/" Dockerfile
-        rm -f Dockerfile.tmp
-        echo -e "  ${GREEN}✓${NC} Updated Go version to $SUGGESTED_GO_VERSION"
-        docker_updated=true
+        target_alpine_version="$current_alpine_version"
+        if [ -n "$current_alpine_version" ]; then
+          target_alpine_version=$(resolve_golang_alpine_version "$SUGGESTED_GO_VERSION" "$current_alpine_version")
+        fi
+
+        if [ -z "$target_alpine_version" ]; then
+          echo -e "  ${YELLOW}No golang:${SUGGESTED_GO_VERSION}-alpine image found for Alpine >= ${current_alpine_version}; leaving GO_VERSION unchanged${NC}"
+        elif [ "$DRY_RUN" = true ]; then
+          echo -e "  ${YELLOW}[DRY RUN] Would update:${NC}"
+          echo -e "    ARG GO_VERSION=$current_go_version → ARG GO_VERSION=$SUGGESTED_GO_VERSION"
+          if [ "$target_alpine_version" != "$current_alpine_version" ]; then
+            echo -e "    ARG ALPINE_VERSION=$current_alpine_version → ARG ALPINE_VERSION=$target_alpine_version"
+          fi
+        else
+          sed -i.tmp "s/ARG GO_VERSION=.*/ARG GO_VERSION=$SUGGESTED_GO_VERSION/" Dockerfile
+          rm -f Dockerfile.tmp
+          echo -e "  ${GREEN}✓${NC} Updated Go version to $SUGGESTED_GO_VERSION"
+          if [ "$target_alpine_version" != "$current_alpine_version" ]; then
+            sed -i.tmp "s/ARG ALPINE_VERSION=.*/ARG ALPINE_VERSION=$target_alpine_version/" Dockerfile
+            rm -f Dockerfile.tmp
+            echo -e "  ${GREEN}✓${NC} Updated Alpine version to $target_alpine_version (golang:${SUGGESTED_GO_VERSION} has no alpine${current_alpine_version} image)"
+          fi
+          docker_updated=true
+        fi
       fi
     fi
 
@@ -339,14 +395,18 @@ update_docker_files() {
 
     current_mod_version=$(grep "^go " go.mod | awk '{print $2}')
 
-    if [ -n "$current_mod_version" ]; then
-      # Extract major.minor from suggested version (e.g., 1.21.6 -> 1.21)
-      suggested_mod_version=$(echo "$SUGGESTED_GO_VERSION" | cut -d'.' -f1-2)
+    if [ -n "$current_mod_version" ] && [ -n "$SUGGESTED_GO_VERSION" ]; then
+      # Language version of the latest release (e.g., 1.27.5 -> 1.27.0)
+      suggested_mod_version="$(echo "$SUGGESTED_GO_VERSION" | cut -d'.' -f1-2).0"
 
       echo -e "  Current go.mod version: ${YELLOW}$current_mod_version${NC}"
       echo -e "  Suggested version: ${GREEN}$suggested_mod_version${NC}"
 
-      if [ "$DRY_RUN" = true ]; then
+      if ! version_gt "$suggested_mod_version" "$current_mod_version"; then
+        # `go get -u` may already have raised the directive to what the
+        # updated modules require; never lower it.
+        echo -e "  ${GREEN}✓${NC} go.mod Go directive is already at or above $suggested_mod_version"
+      elif [ "$DRY_RUN" = true ]; then
         echo -e "  ${YELLOW}[DRY RUN] Would update:${NC}"
         echo -e "    go $current_mod_version → go $suggested_mod_version"
       else
@@ -356,6 +416,27 @@ update_docker_files() {
         docker_updated=true
       fi
     fi
+    echo ""
+  fi
+
+  # Keep the workflows' setup-go pins on the same Go release line
+  if [ -n "$SUGGESTED_GO_VERSION" ] && [ -d ".github/workflows" ]; then
+    suggested_minor=$(echo "$SUGGESTED_GO_VERSION" | cut -d'.' -f1-2)
+    for workflow in .github/workflows/*.yml; do
+      [ -f "$workflow" ] || continue
+      while IFS= read -r pinned; do
+        if version_gt "$suggested_minor" "$pinned"; then
+          if [ "$DRY_RUN" = true ]; then
+            echo -e "  ${YELLOW}[DRY RUN] Would update $workflow: go-version '$pinned' → '$suggested_minor'${NC}"
+          else
+            sed -i.tmp "s/go-version: '$pinned'/go-version: '$suggested_minor'/" "$workflow"
+            rm -f "$workflow.tmp"
+            echo -e "  ${GREEN}✓${NC} Updated $workflow go-version to $suggested_minor"
+            docker_updated=true
+          fi
+        fi
+      done < <(grep -o "go-version: '[0-9.]*'" "$workflow" | cut -d"'" -f2 | sort -u)
+    done
     echo ""
   fi
 
@@ -455,6 +536,7 @@ fi
 
 # Update Docker files
 if [ "$UPDATE_DOCKER" = true ]; then
+  SUGGESTED_GO_VERSION=$(resolve_latest_go_version)
   update_docker_files
 fi
 

@@ -22,7 +22,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: '1.24'
+          go-version: '1.27'
 
       - name: Install Chrome dependencies
         run: |

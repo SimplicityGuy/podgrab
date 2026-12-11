@@ -22,7 +22,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: '1.24'
+          go-version: '1.27'
 
       - name: Run service layer tests
         run: go test -v -coverprofile=service-coverage.out -covermode=atomic ./service/...
@@ -46,7 +46,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: '1.24'
+          go-version: '1.27'
 
       - name: Run database layer tests
         run: go test -v -coverprofile=db-coverage.out -covermode=atomic ./db/...
@@ -70,7 +70,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: '1.24'
+          go-version: '1.27'
 
       - name: Run controller layer tests
         run: go test -v -coverprofile=controllers-coverage.out -covermode=atomic ./controllers/...
@@ -94,7 +94,7 @@ jobs:
       - name: Setup Go
         uses: ./.github/actions/setup-go
         with:
-          go-version: '1.24'
+          go-version: '1.27'
 
       - name: Run integration tests
         run: go test -tags=integration -v -coverprofile=integration-coverage.out -covermode=atomic ./integration_test/...

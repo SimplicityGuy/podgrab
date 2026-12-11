@@ -68,7 +68,7 @@ repos:
 
   # golangci-lint - comprehensive Go linting
   - repo: https://github.com/golangci/golangci-lint
-    rev: e2e40021c9007020676c93680a36e3ab06c6cd33  # frozen: v2.8.0
+    rev: a3b23ba662bd3fb0fab51979674cfde8b4f6b57d  # frozen: v2.16.0
     hooks:
       - id: golangci-lint-full  # Use -full to lint all files, not just new changes
         args:
@@ -106,7 +106,7 @@ repos:
 
   # Dockerfile linting
   - repo: https://github.com/hadolint/hadolint
-    rev: 4e697ba704fd23b2409b947a319c19c3ee54d24f  # frozen: v2.14.0
+    rev: 362774a60f0f9bec4aabb7c6c367a7c40630ee00  # frozen: v2.16.1
     hooks:
       - id: hadolint-docker
         args:
@@ -115,14 +115,14 @@ repos:
 
   # GitHub Actions validation
   - repo: https://github.com/rhysd/actionlint
-    rev: 0933c147c9d6587653d45fdcb4c497c57a65f9af  # frozen: v1.7.10  # pragma: allowlist secret
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
     hooks:
       - id: actionlint-docker
         args: ['--shellcheck=']
 
   # JSON Schema validation for GitHub workflows and actions
   - repo: https://github.com/python-jsonschema/check-jsonschema
-    rev: ccf21790019848af3eb4464be2a9d5efed6358f3  # frozen: 0.36.1  # pragma: allowlist secret
+    rev: d1da4c0f8c655437c971dd11256394e34b4dbedd  # frozen: 0.40.0
     hooks:
       - id: check-github-workflows
         files: ^\.github/workflows/.*\.ya?ml$
@@ -131,14 +131,14 @@ repos:
 
   # Shell script linting and formatting
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: 745eface02aef23e168a8afb6b5737818efbea95  # frozen: v0.11.0.1
+    rev: a6564f5d57444e123433a5c9af733e3975c77229  # frozen: v0.11.0.1-1
     hooks:
       - id: shellcheck
         args: ['--severity=warning']
         files: \.(sh|bash)$
 
   - repo: https://github.com/scop/pre-commit-shfmt
-    rev: 2a30809d16bc7a60d9b97353c797f42b510d3368  # frozen: v3.12.0-2  # pragma: allowlist secret
+    rev: f610ff2b04f2e83e576ee003a985cff981e338fe  # frozen: v3.15.0-1
     hooks:
       - id: shfmt
         args: ['-i', '2', '-ci', '-bn', '-w']

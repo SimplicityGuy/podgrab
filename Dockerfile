@@ -1,9 +1,15 @@
 ARG GO_VERSION=1.27.5
 ARG ALPINE_VERSION=3.25
 
-FROM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS builder
+# Cross-compile on the build host instead of emulating each target with QEMU.
+# The binary needs cgo (mattn/go-sqlite3), and compiling sqlite under emulation
+# for arm/v6 and arm/v7 took ~40 minutes whenever the build cache was cold.
+FROM --platform=$BUILDPLATFORM tonistiigi/xx:1.10.0@sha256:40fe21f44bb8cddf1eb1226db190d0a984118f62ee02a91b77d99448d28264a6 AS xx
 
-RUN apk add --no-cache alpine-sdk git && \
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine${ALPINE_VERSION} AS builder
+
+COPY --from=xx /usr/bin/xx-* /usr/bin/
+RUN apk add --no-cache clang lld git && \
     mkdir -p /api
 WORKDIR /api
 
@@ -11,8 +17,13 @@ COPY go.mod .
 COPY go.sum .
 RUN go mod download
 
+ARG TARGETPLATFORM
+RUN xx-apk add --no-cache gcc musl-dev
+
 COPY . .
-RUN go build -o ./app ./main.go
+ENV CGO_ENABLED=1
+RUN xx-go build -o ./app ./main.go && \
+    xx-verify ./app
 
 FROM alpine:${ALPINE_VERSION}
 
